@@ -1,0 +1,8 @@
+{
+  "name": "FLOW — AI Voice Typing Assistant",
+  "description": "Natural voice-to-text productivity assistant with AI cleanup, smart backtracking, Hinglish support, and floating bubble integration.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
