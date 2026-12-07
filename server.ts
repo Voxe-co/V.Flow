@@ -3,50 +3,80 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 dotenv.config();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function getAiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '50mb' }));
 
-  const port = process.env.PORT || 3000;
-
-  // Initialize Gemini API
-  // AI Studio injects GEMINI_API_KEY environment variable automatically
-  const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
-  const ai = new GoogleGenAI({ apiKey: apiKey || 'dummy-key' });
-
-  // API Routes
-  app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok', time: new Date().toISOString() });
+  // Allow installed Android APK / Capacitor WebView and native Java service to reach backend endpoints
+  app.use((req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
   });
 
-  // AI Cleanup / Voice transcription processing endpoint
+  const port = process.env.PORT || 3000;
+  const ai = getAiClient();
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      aiConfigured: Boolean(ai),
+      time: new Date().toISOString(),
+    });
+  });
+
+  // AI Text Cleanup Engine (Gemini 4 Hydrogen — fast, low-latency voice polish)
   app.post('/api/cleanup', async (req, res) => {
     try {
       const {
         transcript,
         language = 'English (US)',
-        intensity = 'Balanced', // Minimal, Balanced, Polished
-        style = 'Casual', // Casual, Professional, Formal, Friendly, Concise, Detailed
-        customDictionary = [], // [{ originalWord, preferredSpelling }]
-        snippets = [], // [{ triggerPhrase, expansionText }]
+        outputScript = 'Latin / Roman',
+        intensity = 'Balanced',
+        style = 'Casual',
+        autoPunctuation = true,
+        customDictionary = [],
+        snippets = [],
+        appContext = '',
       } = req.body;
 
       if (!transcript || typeof transcript !== 'string') {
         return res.status(400).json({ error: 'Transcript is required' });
       }
 
-      // Check snippets match first
-      let processedTranscript = transcript;
+      // Apply exact snippet expansions first
+      let processedTranscript = transcript.trim();
       if (Array.isArray(snippets)) {
         for (const snippet of snippets) {
           if (snippet.isEnabled !== false && snippet.triggerPhrase && snippet.expansionText) {
-            const regex = new RegExp(`\\b${snippet.triggerPhrase}\\b`, 'gi');
+            const regex = new RegExp(`\\b${escapeRegExp(snippet.triggerPhrase)}\\b`, 'gi');
             if (regex.test(processedTranscript)) {
               processedTranscript = processedTranscript.replace(regex, snippet.expansionText);
             }
@@ -54,109 +84,159 @@ async function startServer() {
         }
       }
 
-      // Custom dictionary correction hints
-      let dictionaryContext = '';
-      if (Array.isArray(customDictionary) && customDictionary.length > 0) {
-        dictionaryContext = `\nCustom Dictionary Preferred Spellings (prioritize these exact terms if spoken/implied):\n` +
-          customDictionary.map(d => `- "${d.originalWord}" -> "${d.preferredSpelling}"`).join('\n');
+      if (!ai) {
+        return res.status(503).json({
+          error: 'GEMINI_API_KEY is not configured on the server.',
+        });
       }
 
-      const prompt = `You are FLOW, an advanced AI Voice Typing Assistant. Your job is to transform raw natural speech into clean, grammatically correct, properly formatted text without altering the original meaning.
+      const dictionaryLines =
+        Array.isArray(customDictionary) && customDictionary.length > 0
+          ? `\nPersonal Dictionary (prefer these exact spellings when contextually intended):\n` +
+            customDictionary
+              .filter((d: any) => d?.originalWord && d?.preferredSpelling)
+              .map((d: any) => `- "${d.originalWord}" -> "${d.preferredSpelling}"`)
+              .join('\n')
+          : '';
 
-Input Language: ${language}
-Cleanup Intensity: ${intensity} (Minimal: punctuation & obvious fixes only; Balanced: remove fillers like um/uh/you know, fix grammar, auto punctuation; Polished: enhance readability and structure).
-Writing Style Tone: ${style}
-${dictionaryContext}
+      const systemInstruction = `You are FLOW, a precision AI Voice Typing cleanup engine inspired by Wispr Flow.
+Convert raw spoken speech into clean, ready-to-send text while strictly preserving the speaker's original intent and language.
 
 Rules:
-1. Preserve original meaning and speaker's intent strictly.
-2. Remove filler words (um, uh, hmm, you know) unless crucial.
-3. Handle smart backtracking / self-corrections (e.g. "let's meet at five, actually make that six" -> "let's meet at six").
-4. Format lists (numbered or bulleted) if requested or structured in speech.
-5. Preserve Hinglish if spoken (e.g. "mujhe kal important meeting attend karni hai" should remain Roman Hindi/Hinglish unless translation style is requested).
-6. Fix punctuation, capitalization, numbers (e.g. "five thirty PM" -> "5:30 PM", "ten thousand" -> "10,000").
-7. Never hallucinate or invent information not present in the speech.
-8. Output ONLY the final cleaned text, nothing else (no explanations or chat prefix).
+1. Never invent information, add arguments, or alter names/dates/numbers unless the speaker explicitly corrects themselves.
+2. Remove verbal fillers (um, uh, hmm, er, like, you know) and false starts/repetitions (e.g. "I want to, I want to go" -> "I want to go") when intensity is Balanced or Polished.
+3. Smart Backtracking: resolve explicit spoken self-corrections (e.g. "meet at 5 PM, actually make that 6 PM" -> "meet at 6 PM"; "50,000 no sorry 40,000" -> "40,000"; "send to Rahul actually send to Rohit" -> "send to Rohit").
+4. Smart Formatting: format spoken numbered lists ("one..., two..., three..."), bullet points, email greeting/body/closing, times ("five thirty PM" -> "5:30 PM"), and Indian/US currency ("ten thousand rupees" -> "₹10,000").
+5. Language & Hinglish preservation: If the user speaks Hinglish (Roman Hindi mixed with English like "Hey bhai, mujhe kal ek important meeting attend karni hai"), preserve Hinglish naturally in Roman script without translating it into pure English or pure Hindi unless Hindi Devanagari script was explicitly requested.
+6. Return ONLY the final cleaned text with zero commentary, zero markdown quotes, and zero preamble.`;
 
-Raw Spoken Text to Clean:
-"${processedTranscript}"`;
+      const userPrompt = `Settings:
+- Language: ${language}
+- Output Script: ${outputScript}
+- Cleanup Intensity: ${intensity}
+- Writing Style: ${style}
+- Auto Punctuation: ${autoPunctuation ? 'Enabled' : 'Minimal'}
+${appContext ? `- Destination App: ${appContext}` : ''}${dictionaryLines}
 
-      let finalCleanedText = processedTranscript;
+Raw speech transcript:
+${processedTranscript}`;
 
-      try {
-        const response = await ai.models.generateContent({
-          model: 'gemini-2.5-flash',
-          contents: prompt,
-        });
-        if (response && response.text) {
-          finalCleanedText = response.text.trim();
-        }
-      } catch (geminiError: any) {
-        console.error('Gemini API cleanup error:', geminiError);
-        // Fallback rule-based cleanup if API fails or key is missing
-        finalCleanedText = processedTranscript
-          .replace(/\b(um|uh|hmm|er)\b/gi, '')
-          .replace(/\s+/g, ' ')
-          .trim();
-      }
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: userPrompt,
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
 
-      const wordCount = finalCleanedText.split(/\s+/).filter(Boolean).length;
+      const cleaned = (response.text ?? processedTranscript).trim();
+      const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
 
-      res.json({
+      return res.json({
         success: true,
         original: transcript,
-        cleaned: finalCleanedText,
+        cleaned,
         wordCount,
       });
     } catch (error: any) {
       console.error('Error in /api/cleanup:', error);
-      res.status(500).json({ error: error.message || 'Internal server error' });
+      return res.status(500).json({
+        error: error?.message || 'AI cleanup failed',
+      });
     }
   });
 
-  // Audio transcription simulation / real transcription using Gemini multimodal audio
+  // Pre-recorded Audio Transcription via Gemini 3.5 Transcribe
   app.post('/api/transcribe-audio', async (req, res) => {
     try {
       const { audioBase64, mimeType = 'audio/webm', language = 'English (US)' } = req.body;
-      
-      if (!audioBase64) {
-        return res.status(400).json({ error: 'Audio data required' });
+
+      if (!audioBase64 || typeof audioBase64 !== 'string') {
+        return res.status(400).json({ error: 'Audio data is required' });
       }
 
-      // Convert base64 to buffer for Gemini API inlineData
-      const audioBuffer = Buffer.from(audioBase64, 'base64');
+      if (!ai) {
+        return res.status(503).json({
+          error: 'GEMINI_API_KEY is not configured on the server.',
+        });
+      }
+
+      const cleanMime = mimeType.split(';')[0].trim() || 'audio/webm';
 
       const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: [
-          {
-            inlineData: {
-              data: audioBuffer.toString('base64'),
-              mimeType: mimeType,
+        model: 'gemini-3.5-transcribe',
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                data: audioBase64,
+                mimeType: cleanMime,
+              },
             },
-          },
-          {
-            text: `Please transcribe this audio accurately. Language hint: ${language}. Return ONLY the verbatim transcript of what was spoken, without meta commentary.`
-          }
-        ],
+            {
+              text: `Transcribe this spoken audio accurately. Language preference: ${language}. If Hinglish is spoken, keep Hinglish in natural Roman script. Output only the spoken transcript.`,
+            },
+          ],
+        },
       });
 
-      const transcript = response.text ? response.text.trim() : '';
-
-      res.json({ success: true, transcript });
+      const transcript = (response.text ?? '').trim();
+      return res.json({ success: true, transcript });
     } catch (error: any) {
-      console.error('Error in audio transcription:', error);
-      res.status(500).json({ error: error.message || 'Audio transcription failed' });
+      console.error('Error in /api/transcribe-audio:', error);
+      return res.status(500).json({
+        error: error?.message || 'Audio transcription failed',
+      });
+    }
+  });
+
+  // AI Quick Commands (Make professional, shorter, bullet points, translate to Hindi, etc.)
+  app.post('/api/command', async (req, res) => {
+    try {
+      const { text, command, language = 'English (US)' } = req.body;
+
+      if (!text || !command) {
+        return res.status(400).json({ error: 'Text and command are required' });
+      }
+
+      if (!ai) {
+        return res.status(503).json({
+          error: 'GEMINI_API_KEY is not configured on the server.',
+        });
+      }
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Command: ${command}\nPreferred language context: ${language}\n\nText to transform:\n${text}`,
+        config: {
+          systemInstruction:
+            'Apply the requested editing command strictly to the provided text. Preserve factual details (names, times, amounts). Output ONLY the transformed text without quotes or explanations.',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const transformed = (response.text ?? text).trim();
+      return res.json({
+        success: true,
+        result: transformed,
+        wordCount: transformed.split(/\s+/).filter(Boolean).length,
+      });
+    } catch (error: any) {
+      console.error('Error in /api/command:', error);
+      return res.status(500).json({
+        error: error?.message || 'AI command failed',
+      });
     }
   });
 
   // Explicit PWA static routes
-  app.get('/manifest.json', (req, res) => {
+  app.get('/manifest.json', (_req, res) => {
     res.setHeader('Content-Type', 'application/manifest+json');
     res.sendFile(path.resolve(__dirname, 'public/manifest.json'));
   });
 
-  app.get('/sw.js', (req, res) => {
+  app.get('/sw.js', (_req, res) => {
     res.setHeader('Content-Type', 'application/javascript');
     res.setHeader('Service-Worker-Allowed', '/');
     res.sendFile(path.resolve(__dirname, 'public/sw.js'));
@@ -172,7 +252,7 @@ Raw Spoken Text to Clean:
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
-    app.get('*', (req, res) => {
+    app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

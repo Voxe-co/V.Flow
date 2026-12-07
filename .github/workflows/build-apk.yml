@@ -47,20 +47,15 @@ jobs:
           fi
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 
-      - name: Configure Android Microphone Permissions
+      - name: Install Native FLOW Overlay & Accessibility Services
         run: |
-          node -e '
-            const fs = require("fs");
-            const p = "android/app/src/main/AndroidManifest.xml";
-            let xml = fs.readFileSync(p, "utf8");
-            if (!xml.includes("android.permission.RECORD_AUDIO")) {
-              xml = xml.replace(
-                "<uses-permission android:name=\"android.permission.INTERNET\" />",
-                "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"android.permission.RECORD_AUDIO\" />\n    <uses-permission android:name=\"android.permission.MODIFY_AUDIO_SETTINGS\" />"
-              );
-              fs.writeFileSync(p, xml);
-            }
-          '
+          mkdir -p android/app/src/main/java/com/flow/voicetyping
+          mkdir -p android/app/src/main/res/xml
+          mkdir -p android/app/src/main/res/values
+          cp -f native-android/java/com/flow/voicetyping/*.java android/app/src/main/java/com/flow/voicetyping/
+          cp -f native-android/res/xml/flow_accessibility_service.xml android/app/src/main/res/xml/flow_accessibility_service.xml
+          cp -f native-android/res/values/flow_strings.xml android/app/src/main/res/values/flow_strings.xml
+          cp -f native-android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
 
       - name: Build Debug APK with Gradle
         run: |

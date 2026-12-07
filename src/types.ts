@@ -1,4 +1,4 @@
-export type BubbleState = 'idle' | 'listening' | 'processing' | 'success' | 'error';
+export type BubbleState = 'idle' | 'listening' | 'polishing' | 'injecting' | 'injected' | 'copied' | 'error';
 
 export type CleanupIntensity = 'Minimal' | 'Balanced' | 'Polished';
 
@@ -46,4 +46,4 @@ export interface UserSettings {
   snoozed: boolean;
 }
 
-export type ActiveTab = 'dashboard' | 'sandbox' | 'history' | 'dictionary' | 'snippets' | 'styles' | 'stats' | 'settings';
+export type ActiveTab = 'dashboard' | 'sandbox' | 'history' | 'library' | 'settings';
