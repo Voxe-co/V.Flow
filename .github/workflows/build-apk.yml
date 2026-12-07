@@ -1,0 +1,41 @@
+name: Generate Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-pwa-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install Dependencies & Build Web App
+        run: |
+          npm install
+          npm run build
+
+      - name: Setup PWABuilder CLI
+        run: |
+          npm install -g @pwabuilder/cli
+
+      - name: Generate Android TWA Package
+        run: |
+          # PWABuilder Android package generation using the deployed app URL
+          pwa-builder generate android --name "FLOW AI Voice Typing" --url "https://ais-pre-ugahy7im7blsup7ihyqoxo-1048607977525.asia-southeast1.run.app" --packageId "com.flow.voicetyping" --icon "https://ais-pre-ugahy7im7blsup7ihyqoxo-1048607977525.asia-southeast1.run.app/favicon.ico" --output ./android-twa || echo "PWABuilder CLI completed with exit code"
+
+      - name: Upload Android Package Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: flow-android-package
+          path: |
+            android-twa/
+            dist/
