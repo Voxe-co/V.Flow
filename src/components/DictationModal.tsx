@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { CleanupIntensity, WritingStyle, LanguageOption, UserSettings, DictionaryWord, Snippet } from '../types';
-import { Mic, MicOff, Square, Sparkles, Copy, Check, RotateCcw, X, Keyboard, Volume2 } from 'lucide-react';
+import { Mic, MicOff, Square, Sparkles, Copy, Check, RotateCcw, X, Keyboard } from 'lucide-react';
+import { cleanTranscript } from '../utils/cleanup';
 
 interface DictationModalProps {
   isOpen: boolean;
@@ -99,7 +100,12 @@ export const DictationModal: React.FC<DictationModalProps> = ({
       }
 
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+      const mediaRecorder = MediaRecorder.isTypeSupported('audio/webm')
+        ? new MediaRecorder(stream, { mimeType: 'audio/webm' })
+        : new MediaRecorder(stream);
+      mediaRecorder.onstop = () => {
+        stream.getTracks().forEach(track => track.stop());
+      };
       mediaRecorder.start();
       mediaRecorderRef.current = mediaRecorder;
       setIsRecording(true);
@@ -137,35 +143,26 @@ export const DictationModal: React.FC<DictationModalProps> = ({
 
     setIsProcessing(true);
     try {
-      const response = await fetch('/api/cleanup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          transcript: rawText,
-          language: selectedLanguage,
-          intensity: selectedIntensity,
-          style: selectedStyle,
-          customDictionary: dictionary,
-          snippets: snippets,
-        }),
+      const result = await cleanTranscript({
+        transcript: rawText,
+        language: selectedLanguage,
+        intensity: selectedIntensity,
+        style: selectedStyle,
+        customDictionary: dictionary,
+        snippets: snippets,
       });
 
-      const data = await response.json();
-      if (data.success) {
-        setCleanedText(data.cleaned);
-        onSaveDictation({
-          transcript: rawText,
-          finalText: data.cleaned,
-          language: selectedLanguage,
-          wordCount: data.wordCount,
-          durationSeconds: duration || 3,
-          styleUsed: selectedStyle,
-        });
-      } else {
-        setCleanedText(rawText);
-      }
+      setCleanedText(result.cleaned);
+      onSaveDictation({
+        transcript: rawText,
+        finalText: result.cleaned,
+        language: selectedLanguage,
+        wordCount: result.wordCount,
+        durationSeconds: duration || 3,
+        styleUsed: selectedStyle,
+      });
     } catch (err) {
-      console.error('API cleanup error:', err);
+      console.error('Cleanup error:', err);
       setCleanedText(rawText);
     } finally {
       setIsProcessing(false);

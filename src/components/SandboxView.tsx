@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { UserSettings, DictionaryWord, Snippet } from '../types';
-import { Smartphone, Send, Mic, Sparkles, Check, Paperclip, Smile, Image, CornerDownLeft, RefreshCw } from 'lucide-react';
+import { Send, Mic, Paperclip, Smile } from 'lucide-react';
+import { cleanTranscript } from '../utils/cleanup';
 
 interface SandboxViewProps {
   settings: UserSettings;
@@ -50,21 +51,16 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
       const randomInput = sampleVoiceInputs[Math.floor(Math.random() * sampleVoiceInputs.length)];
 
       try {
-        const response = await fetch('/api/cleanup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            transcript: randomInput,
-            language: settings.preferredLanguage,
-            intensity: settings.cleanupIntensity,
-            style: settings.preferredStyle,
-            customDictionary: dictionary,
-            snippets: snippets,
-          }),
+        const result = await cleanTranscript({
+          transcript: randomInput,
+          language: settings.preferredLanguage,
+          intensity: settings.cleanupIntensity,
+          style: settings.preferredStyle,
+          customDictionary: dictionary,
+          snippets: snippets,
         });
 
-        const data = await response.json();
-        const finalText = data.success ? data.cleaned : randomInput;
+        const finalText = result.cleaned || randomInput;
 
         setInputText(prev => (prev ? prev + ' ' + finalText : finalText));
         setSimulationStep('success');
@@ -73,7 +69,7 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
           transcript: randomInput,
           finalText: finalText,
           language: settings.preferredLanguage,
-          wordCount: finalText.split(/\s+/).length,
+          wordCount: result.wordCount,
           durationSeconds: 4,
           appSource: currentApp.name,
           styleUsed: settings.preferredStyle,
