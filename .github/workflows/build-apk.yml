@@ -28,7 +28,7 @@ jobs:
 
       - name: Install Dependencies & Build Web App
         run: |
-          npm install
+          npm install --legacy-peer-deps
           npm run build
 
       - name: Setup Pages
