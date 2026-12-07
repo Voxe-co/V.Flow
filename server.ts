@@ -150,6 +150,18 @@ Raw Spoken Text to Clean:
     }
   });
 
+  // Explicit PWA static routes
+  app.get('/manifest.json', (req, res) => {
+    res.setHeader('Content-Type', 'application/manifest+json');
+    res.sendFile(path.resolve(__dirname, 'public/manifest.json'));
+  });
+
+  app.get('/sw.js', (req, res) => {
+    res.setHeader('Content-Type', 'application/javascript');
+    res.setHeader('Service-Worker-Allowed', '/');
+    res.sendFile(path.resolve(__dirname, 'public/sw.js'));
+  });
+
   // Vite middleware for frontend development
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
