@@ -1,0 +1,8 @@
+{
+  "appId": "com.flow.voicetyping",
+  "appName": "FLOW",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}
