@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { ActiveTab, BubbleState, DictationRecord, DictionaryWord, Snippet, UserSettings } from './types';
 import {
   getStoredSettings,
@@ -36,14 +36,12 @@ export default function App() {
   const [isDictationOpen, setIsDictationOpen] = useState(false);
   const [onboarded, setOnboarded] = useState<boolean>(getIsOnboarded());
 
-  // Save settings on update
   const updateSettings = (newSettings: Partial<UserSettings>) => {
     const updated = { ...settings, ...newSettings };
     setSettings(updated);
     saveStoredSettings(updated);
   };
 
-  // History handlers
   const handleSaveDictation = (recordData: {
     transcript: string;
     finalText: string;
@@ -74,7 +72,6 @@ export default function App() {
     saveStoredHistory([]);
   };
 
-  // Dictionary handlers
   const handleAddWord = (wordData: { originalWord: string; preferredSpelling: string; language: string }) => {
     const newWord: DictionaryWord = {
       id: `w_${Date.now()}`,
@@ -92,7 +89,6 @@ export default function App() {
     saveStoredDictionary(updated);
   };
 
-  // Snippet handlers
   const handleAddSnippet = (snippetData: { triggerPhrase: string; expansionText: string }) => {
     const newSnippet: Snippet = {
       id: `s_${Date.now()}`,
@@ -117,14 +113,13 @@ export default function App() {
     saveStoredSnippets(updated);
   };
 
-  // Bubble click handler
   const handleBubbleClick = () => {
     setIsDictationOpen(true);
     setBubbleState('listening');
   };
 
   return (
-    <div className={`flex h-screen w-screen overflow-hidden ${darkMode ? 'bg-[#0B0B10] text-white' : 'bg-slate-100 text-slate-900'}`}>
+    <div className={`min-h-screen w-full flex flex-col select-none overflow-x-hidden ${darkMode ? 'bg-[#0B0B10] text-white' : 'bg-slate-100 text-slate-900'}`}>
       {/* Onboarding Wizard Modal */}
       <OnboardingModal
         isOpen={!onboarded}
@@ -158,7 +153,7 @@ export default function App() {
         />
       )}
 
-      {/* Sidebar Navigation */}
+      {/* Mobile Top Header */}
       <Navbar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -169,8 +164,8 @@ export default function App() {
         setDarkMode={setDarkMode}
       />
 
-      {/* Main View Area */}
-      <main className="flex-1 overflow-y-auto">
+      {/* Main Content Area with Bottom Padding for Navigation Bar */}
+      <main className="flex-1 pb-24 overflow-y-auto">
         {activeTab === 'dashboard' && (
           <DashboardView
             settings={settings}
